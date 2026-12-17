@@ -1,0 +1,645 @@
+<!DOCTYPE html>
+
+<html>
+<head>
+  <meta http-equiv="CONTENT-TYPE" content="text/html; charset=UTF-8">
+  <title>Hello, World!</title>
+</head>
+<body>
+  <h1>
+     Command
+  </h1>
+</body>
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Bisiklet Sürme Oyunu</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #141e30;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      touch-action: none;
+    }
+
+    #gameCanvas {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+    }
+
+    .hud {
+      position: fixed;
+      top: 14px;
+      left: 14px;
+      right: 14px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      pointer-events: none;
+      z-index: 10;
+    }
+
+    .pill {
+      background: rgba(15, 23, 42, 0.72);
+      color: #f8fafc;
+      padding: 8px 14px;
+      border-radius: 999px;
+      font-weight: 700;
+      font-size: 14px;
+      backdrop-filter: blur(6px);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+    }
+
+    .touch-hints {
+      position: fixed;
+      bottom: 14px;
+      left: 14px;
+      right: 14px;
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      pointer-events: none;
+      z-index: 10;
+    }
+
+    .hint-btn {
+      flex: 1;
+      max-width: 180px;
+      text-align: center;
+      padding: 10px 12px;
+      border-radius: 14px;
+      font-size: 13px;
+      font-weight: 700;
+      color: #fff;
+      background: rgba(15, 23, 42, 0.55);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+    }
+
+    .overlay {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 16px;
+      background: rgba(15, 23, 42, 0.78);
+      color: #fff;
+      z-index: 20;
+      padding: 24px;
+      text-align: center;
+    }
+
+    .overlay.hidden {
+      display: none;
+    }
+
+    .overlay h1 {
+      font-size: clamp(26px, 6vw, 40px);
+      line-height: 1.15;
+    }
+
+    .overlay p {
+      max-width: 420px;
+      font-size: 15px;
+      color: #cbd5e1;
+      line-height: 1.5;
+    }
+
+    .start-btn {
+      margin-top: 6px;
+      padding: 14px 28px;
+      font-size: 17px;
+      font-weight: 800;
+      border: none;
+      border-radius: 16px;
+      background: #22c55e;
+      color: #052e16;
+      cursor: pointer;
+      box-shadow: 0 8px 24px rgba(34, 197, 94, 0.35);
+    }
+
+    .start-btn:active {
+      transform: scale(0.97);
+    }
+  </style>
+</head>
+<body>
+  <canvas id="gameCanvas"></canvas>
+
+  <div class="hud">
+    <div class="pill" id="scoreHud">Skor: 0</div>
+    <div class="pill" id="bestHud">Rekor: 0</div>
+  </div>
+
+  <div class="touch-hints">
+    <div class="hint-btn">Sol Dokun: Zıpla</div>
+    <div class="hint-btn">Sağ Dokun: Hızlan</div>
+  </div>
+
+  <div class="overlay" id="overlay">
+    <h1 id="overlayTitle">Bisiklet Yarışı</h1>
+    <p id="overlayDesc">
+      Engellerin üzerinden zıpla, altınları topla ve en yüksek skora ulaş.<br />
+      Mobil: Sol Zıpla / Sağ Hızlan • Klavye: Space veya Yukarı / Sağ Ok
+    </p>
+    <button class="start-btn" id="startBtn">Başla</button>
+  </div>
+
+  <script>
+    const canvas = document.getElementById("gameCanvas");
+    const ctx = canvas.getContext("2d");
+
+    const scoreHud = document.getElementById("scoreHud");
+    const bestHud = document.getElementById("bestHud");
+    const overlay = document.getElementById("overlay");
+    const overlayTitle = document.getElementById("overlayTitle");
+    const overlayDesc = document.getElementById("overlayDesc");
+    const startBtn = document.getElementById("startBtn");
+
+    let width = 0;
+    let height = 0;
+    let groundY = 0;
+    let dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+    const BEST_KEY = "bisiklet_oyunu_rekor_v1";
+    let bestScore = Number(localStorage.getItem(BEST_KEY) || 0);
+    bestHud.textContent = `Rekor: ${bestScore}`;
+
+    let running = false;
+    let score = 0;
+    let distance = 0;
+    let baseSpeed = 300;
+    let boostActive = false;
+    let jumpPressed = false;
+    let wheelAngle = 0;
+
+    const bike = {
+      x: 110,
+      y: 0,
+      vy: 0,
+      width: 58,
+      height: 44,
+      wheelRadius: 15,
+      onGround: true,
+      jumpCount: 0,
+      maxJumps: 2
+    };
+
+    let obstacles = [];
+    let coins = [];
+    let hills = [];
+    let obstacleTimer = 0;
+    let coinTimer = 0;
+    let lastTime = 0;
+
+    function resize() {
+      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      width = window.innerWidth;
+      height = window.innerHeight;
+      groundY = Math.round(height * 0.78);
+
+      canvas.width = Math.floor(width * dpr);
+      canvas.height = Math.floor(height * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      bike.x = Math.max(70, Math.min(150, width * 0.18));
+      if (bike.onGround) {
+        bike.y = groundY;
+      }
+
+      if (hills.length === 0) {
+        for (let i = 0; i < 6; i++) {
+          hills.push({
+            x: i * (width / 3),
+            radius: 110 + (i % 3) * 45,
+            height: 55 + (i % 2) * 30
+          });
+        }
+      }
+    }
+
+    function resetGame() {
+      score = 0;
+      distance = 0;
+      baseSpeed = Math.max(270, width * 0.36);
+      boostActive = false;
+      jumpPressed = false;
+      wheelAngle = 0;
+
+      bike.y = groundY;
+      bike.vy = 0;
+      bike.onGround = true;
+      bike.jumpCount = 0;
+
+      obstacles = [];
+      coins = [];
+      obstacleTimer = 0.9;
+      coinTimer = 0.6;
+      scoreHud.textContent = "Skor: 0";
+    }
+
+    function startGame() {
+      resetGame();
+      running = true;
+      overlay.classList.add("hidden");
+      lastTime = performance.now();
+      requestAnimationFrame(loop);
+    }
+
+    function gameOver() {
+      running = false;
+      const finalScore = Math.floor(score);
+      if (finalScore > bestScore) {
+        bestScore = finalScore;
+        localStorage.setItem(BEST_KEY, String(bestScore));
+        bestHud.textContent = `Rekor: ${bestScore}`;
+      }
+      overlayTitle.textContent = "Düştün!";
+      overlayDesc.innerHTML = `Bu tur skorun: <strong>${finalScore}</strong><br />En yüksek rekorun: <strong>${bestScore}</strong>`;
+      startBtn.textContent = "Tekrar Oyna";
+      overlay.classList.remove("hidden");
+    }
+
+    function triggerJump() {
+      if (!running) return;
+      if (bike.onGround || bike.jumpCount < bike.maxJumps) {
+        bike.vy = -560;
+        bike.onGround = false;
+        bike.jumpCount += 1;
+      }
+    }
+
+    function spawnObstacle() {
+      const types = ["rock", "crate"];
+      const type = types[Math.floor(Math.random() * types.length)];
+      const w = type === "rock" ? 34 : 30;
+      const h = type === "rock" ? 26 : 36;
+      obstacles.push({
+        x: width + 30,
+        y: groundY - h,
+        w,
+        h,
+        type
+      });
+    }
+
+    function spawnCoin() {
+      const airOffset = Math.random() < 0.5 ? 28 : 85;
+      coins.push({
+        x: width + 30,
+        y: groundY - airOffset,
+        r: 11,
+        collected: false
+      });
+    }
+
+    function rectOverlap(ax, ay, aw, ah, bx, by, bw, bh) {
+      return ax < bx + bw && ax + aw > bx && ay < by + bh && ay + ah > by;
+    }
+
+    function update(dt) {
+      const speedMultiplier = boostActive ? 1.45 : 1.0;
+      const speed = (baseSpeed + Math.min(260, distance * 0.04)) * speedMultiplier;
+
+      distance += speed * dt;
+      score += speed * dt * 0.045 * (boostActive ? 1.25 : 1);
+      scoreHud.textContent = `Skor: ${Math.floor(score)}`;
+
+      wheelAngle += (speed * dt) / bike.wheelRadius;
+
+      // Arka plan tepeleri
+      for (const h of hills) {
+        h.x -= speed * 0.22 * dt;
+        if (h.x + h.radius * 2 < -40) {
+          h.x = width + 80;
+        }
+      }
+
+      // Bisiklet fiziği
+      const gravity = 1520;
+      bike.vy += gravity * dt;
+      bike.y += bike.vy * dt;
+
+      if (bike.y >= groundY) {
+        bike.y = groundY;
+        bike.vy = 0;
+        bike.onGround = true;
+        bike.jumpCount = 0;
+      }
+
+      // Engeller
+      obstacleTimer -= dt * (boostActive ? 1.2 : 1);
+      if (obstacleTimer <= 0) {
+        spawnObstacle();
+        obstacleTimer = Math.max(0.85, 1.65 - Math.min(0.65, distance * 0.00012)) + Math.random() * 0.55;
+      }
+
+      const bikeBox = {
+        x: bike.x - 18,
+        y: bike.y - 42,
+        w: 38,
+        h: 34
+      };
+
+      for (let i = obstacles.length - 1; i >= 0; i--) {
+        const obs = obstacles[i];
+        obs.x -= speed * dt;
+
+        if (rectOverlap(bikeBox.x, bikeBox.y, bikeBox.w, bikeBox.h, obs.x + 3, obs.y + 3, obs.w - 6, obs.h - 6)) {
+          gameOver();
+          return;
+        }
+
+        if (obs.x + obs.w < -50) {
+          obstacles.splice(i, 1);
+        }
+      }
+
+      // Altınlar
+      coinTimer -= dt;
+      if (coinTimer <= 0) {
+        spawnCoin();
+        coinTimer = 0.7 + Math.random() * 0.75;
+      }
+
+      for (let i = coins.length - 1; i >= 0; i--) {
+        const c = coins[i];
+        c.x -= speed * dt;
+
+        const dx = (bike.x) - c.x;
+        const dy = (bike.y - 22) - c.y;
+        const distSq = dx * dx + dy * dy;
+        const hitR = c.r + 22;
+
+        if (!c.collected && distSq <= hitR * hitR) {
+          c.collected = true;
+          score += 25;
+          scoreHud.textContent = `Skor: ${Math.floor(score)}`;
+          coins.splice(i, 1);
+          continue;
+        }
+
+        if (c.x + c.r < -40) {
+          coins.splice(i, 1);
+        }
+      }
+    }
+
+    function drawWheel(cx, cy, r) {
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(wheelAngle);
+
+      ctx.strokeStyle = "#0f172a";
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = "#cbd5e1";
+      ctx.lineWidth = 1.5;
+      for (let i = 0; i < 4; i++) {
+        const a = (i * Math.PI) / 4;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a) * -r, Math.sin(a) * -r);
+        ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    function drawBike() {
+      const r = bike.wheelRadius;
+      const rearX = bike.x - 18;
+      const frontX = bike.x + 18;
+      const wheelY = bike.y - r;
+
+      // Arka ve ön teker
+      drawWheel(rearX, wheelY, r);
+      drawWheel(frontX, wheelY, r);
+
+      // Kadro
+      ctx.strokeStyle = boostActive ? "#f97316" : "#ef4444";
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.moveTo(rearX, wheelY);
+      ctx.lineTo(bike.x - 2, wheelY - 14);
+      ctx.lineTo(frontX - 4, wheelY - 15);
+      ctx.lineTo(bike.x - 2, wheelY - 14);
+      ctx.moveTo(frontX, wheelY);
+      ctx.lineTo(frontX - 6, wheelY - 21);
+      ctx.stroke();
+
+      // Sele ve gidon
+      ctx.strokeStyle = "#1e293b";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(bike.x - 8, wheelY - 16);
+      ctx.lineTo(bike.x + 3, wheelY - 16);
+      ctx.stroke();
+
+      // Sürücü gövdesi ve kaskı
+      const hipX = bike.x - 5;
+      const hipY = wheelY - 17;
+      const shoulderX = bike.x + 7;
+      const shoulderY = wheelY - 31;
+
+      ctx.strokeStyle = "#0284c7";
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(hipX, hipY);
+      ctx.lineTo(shoulderX, shoulderY);
+      ctx.stroke();
+
+      // Kol
+      ctx.strokeStyle = "#fDBA74";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(shoulderX, shoulderY);
+      ctx.lineTo(frontX - 5, wheelY - 21);
+      ctx.stroke();
+
+      // Bacak
+      ctx.beginPath();
+      ctx.moveTo(hipX, hipY);
+      ctx.lineTo(bike.x - 1, wheelY - 11);
+      ctx.stroke();
+
+      // Kafa + Kask
+      ctx.fillStyle = "#fdba74";
+      ctx.beginPath();
+      ctx.arc(shoulderX + 3, shoulderY - 7, 6.5, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = "#22c55e";
+      ctx.beginPath();
+      ctx.arc(shoulderX + 2.5, shoulderY - 8.5, 7, Math.PI, Math.PI * 2);
+      ctx.fill();
+    }
+
+    function draw() {
+      // Gökyüzü
+      const sky = ctx.createLinearGradient(0, 0, 0, groundY);
+      sky.addColorStop(0, "#38bdf8");
+      sky.addColorStop(1, "#bae6fd");
+      ctx.fillStyle = sky;
+      ctx.fillRect(0, 0, width, groundY);
+
+      // Güneş
+      ctx.fillStyle = "#fde047";
+      ctx.beginPath();
+      ctx.arc(width - 75, 72, 26, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Tepeler
+      ctx.fillStyle = "#86efac";
+      for (const h of hills) {
+        ctx.beginPath();
+        ctx.arc(h.x, groundY, h.radius, Math.PI, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Yol / Zemin
+      ctx.fillStyle = "#334155";
+      ctx.fillRect(0, groundY, width, height - groundY);
+
+      ctx.fillStyle = "#22c55e";
+      ctx.fillRect(0, groundY, width, 8);
+
+      // Yol çizgileri
+      const stripeOffset = -(distance % 60);
+      ctx.fillStyle = "#e2e8f0";
+      for (let x = stripeOffset; x < width + 60; x += 60) {
+        ctx.fillRect(x, groundY + 26, 30, 5);
+      }
+
+      // Altınlar
+      for (const c of coins) {
+        ctx.fillStyle = "#facc15";
+        ctx.beginPath();
+        ctx.arc(c.x, c.y, c.r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = "#ca8a04";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
+
+      // Engeller
+      for (const obs of obstacles) {
+        if (obs.type === "rock") {
+          ctx.fillStyle = "#64748b";
+          ctx.beginPath();
+          ctx.moveTo(obs.x, obs.y + obs.h);
+          ctx.lineTo(obs.x + obs.w * 0.25, obs.y);
+          ctx.lineTo(obs.x + obs.w * 0.75, obs.y + 3);
+          ctx.lineTo(obs.x + obs.w, obs.y + obs.h);
+          ctx.closePath();
+          ctx.fill();
+        } else {
+          ctx.fillStyle = "#b45309";
+          ctx.fillRect(obs.x, obs.y, obs.w, obs.h);
+          ctx.strokeStyle = "#78350f";
+          ctx.lineWidth = 2;
+          ctx.strokeRect(obs.x, obs.y, obs.w, obs.h);
+        }
+      }
+
+      drawBike();
+    }
+
+    function loop(now) {
+      if (!running) return;
+      const dt = Math.min(0.05, (now - lastTime) / 1000);
+      lastTime = now;
+
+      update(dt);
+      draw();
+
+      if (running) {
+        requestAnimationFrame(loop);
+      }
+    }
+
+    // Dokunmatik kontroller (Sol: Zıpla, Sağ: Hızlan)
+    function handleTouches(e) {
+      if (!running) return;
+      let rightHeld = false;
+      let leftJustStarted = false;
+
+      for (const t of e.changedTouches || []) {
+        if (t.clientX < width * 0.5 && e.type === "touchstart") {
+          leftJustStarted = true;
+        }
+      }
+      for (const t of e.touches || []) {
+        if (t.clientX >= width * 0.5) {
+          rightHeld = true;
+        }
+      }
+
+      boostActive = rightHeld;
+      if (leftJustStarted) {
+        triggerJump();
+      }
+    }
+
+    canvas.addEventListener("touchstart", (e) => {
+      e.preventDefault();
+      handleTouches(e);
+    }, { passive: false });
+
+    canvas.addEventListener("touchmove", (e) => {
+      e.preventDefault();
+      handleTouches(e);
+    }, { passive: false });
+
+    canvas.addEventListener("touchend", (e) => {
+      e.preventDefault();
+      handleTouches(e);
+    }, { passive: false });
+
+    // Klavye kontrolleri
+    window.addEventListener("keydown", (e) => {
+      if (e.code === "Space" || e.code === "ArrowUp" || e.code === "KeyW") {
+        e.preventDefault();
+        if (!jumpPressed) {
+          jumpPressed = true;
+          triggerJump();
+        }
+      }
+      if (e.code === "ArrowRight" || e.code === "KeyD") {
+        boostActive = true;
+      }
+    });
+
+    window.addEventListener("keyup", (e) => {
+      if (e.code === "Space" || e.code === "ArrowUp" || e.code === "KeyW") {
+        jumpPressed = false;
+      }
+      if (e.code === "ArrowRight" || e.code === "KeyD") {
+        boostActive = false;
+      }
+    });
+
+    startBtn.addEventListener("click", startGame);
+    window.addEventListener("resize", resize);
+
+    resize();
+    draw();
+  </script>
+</body>
+</html>
